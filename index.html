@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recharge Tracker </title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+    .container { max-width: 900px; margin: auto; background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+    h1 { text-align: center; }
+    input, button, select { padding: 8px; margin: 5px 0; border-radius: 8px; border: 1px solid #ccc; }
+    button { background: #007bff; color: #fff; cursor: pointer; border: none; }
+    button:hover { background: #0056b3; }
+    table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: center; }
+    th { background: #f0f0f0; }
+    .log { background: #fafafa; border: 1px solid #ddd; padding: 5px; margin-top: 5px; border-radius: 6px; max-height: 100px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Recharge Tracker </h1>
+
+    <h3>Add New Subject/Teacher</h3>
+    <input type="text" id="teacher" placeholder="Teacher/Subject Name" />
+    <select id="trackType">
+      <option value="balance">Track by Balance</option>
+      <option value="expiry">Track by Expiry Date</option>
+    </select>
+    <div id="balanceField">
+      <input type="number" id="balance" placeholder="Initial Balance" />
+    </div>
+    <div id="expiryField" style="display:none;">
+      <input type="date" id="expiry" placeholder="Expiry Date" />
+    </div>
+    <button id="addSubjectBtn">➕ Add Subject</button>
+
+    <h3>Subjects</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Teacher</th>
+          <th>Tracking</th>
+          <th>Actions</th>
+          <th>History</th>
+        </tr>
+      </thead>
+      <tbody id="subjectsTable"></tbody>
+    </table>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/12.3.0/firebase-app.js";
+    import { getFirestore, collection, addDoc, getDocs, updateDoc, doc, arrayUnion } from "https://www.gstatic.com/firebasejs/12.3.0/firebase-firestore.js";
+
+    // ✅ Firebase Config
+    const firebaseConfig = {
+      apiKey: "AIzaSyD5JbiKaqkIj4-moqZaL-O3h8NIt7HNYi4",
+      authDomain: "recharge-tracker2.firebaseapp.com",
+      projectId: "recharge-tracker2",
+      storageBucket: "recharge-tracker2.appspot.com",
+      messagingSenderId: "777330539805",
+      appId: "1:777330539805:web:6a9f2f03bc0655d1b735f4"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const subjectsTable = document.getElementById("subjectsTable");
+
+    // Toggle fields depending on tracking type
+    document.getElementById("trackType").addEventListener("change", (e) => {
+      if (e.target.value === "balance") {
+        document.getElementById("balanceField").style.display = "block";
+        document.getElementById("expiryField").style.display = "none";
+      } else {
+        document.getElementById("balanceField").style.display = "none";
+        document.getElementById("expiryField").style.display = "block";
+      }
+    });
+
+    async function loadSubjects() {
+      subjectsTable.innerHTML = "";
+      const snapshot = await getDocs(collection(db, "subjects"));
+      snapshot.forEach(docSnap => {
+        const data = docSnap.data();
+        const tr = document.createElement("tr");
+        let trackingInfo = "";
+        let actions = "-";
+
+        if (data.type === "balance") {
+          trackingInfo = `${data.balance} EGP`;
+          actions = `
+            <input type='number' id='amt-${docSnap.id}' placeholder='Amount' style='width:80px;' />
+            <button onclick="window.addBalance('${docSnap.id}')">➕</button>
+            <button onclick="window.useBalance('${docSnap.id}')">➖</button>
+          `;
+          checkAlerts(data.teacher, data.balance, null);
+        } else if (data.type === "expiry") {
+          trackingInfo = `Expires: ${data.expiry}`;
+          checkAlerts(data.teacher, null, data.expiry);
+        }
+
+        tr.innerHTML = `
+          <td>${data.teacher}</td>
+          <td>${trackingInfo}</td>
+          <td>${actions}</td>
+          <td><div class='log'>${(data.history || []).map(h => `<div>${h}</div>`).join("")}</div></td>
+        `;
+        subjectsTable.appendChild(tr);
+      });
+    }
+
+    async function addSubject() {
+      const teacher = document.getElementById("teacher").value.trim();
+      const type = document.getElementById("trackType").value;
+      let subjectData = { teacher, type, history: [] };
+
+      if (type === "balance") {
+        const balance = Number(document.getElementById("balance").value);
+        if (!teacher || !balance) return alert("Fill all fields");
+        subjectData.balance = balance;
+      } else {
+        const expiry = document.getElementById("expiry").value;
+        if (!teacher || !expiry) return alert("Fill all fields");
+        subjectData.expiry = expiry;
+      }
+
+      await addDoc(collection(db, "subjects"), subjectData);
+      alert("✅ تمت الإضافة بنجاح");
+
+      // clear fields after add
+      document.getElementById("teacher").value = "";
+      document.getElementById("balance").value = "";
+      document.getElementById("expiry").value = "";
+
+      loadSubjects();
+    }
+
+    window.addBalance = async function(id) {
+      const amt = Number(document.getElementById(`amt-${id}`).value);
+      if (!amt) return;
+      const ref = doc(db, "subjects", id);
+      const all = await getDocs(collection(db, "subjects"));
+      const docData = all.docs.find(d => d.id===id).data();
+      await updateDoc(ref, {
+        balance: docData.balance + amt,
+        history: arrayUnion(`+${amt} added`)
+      });
+      loadSubjects();
+    }
+
+    window.useBalance = async function(id) {
+      const amt = Number(document.getElementById(`amt-${id}`).value);
+      if (!amt) return;
+      const ref = doc(db, "subjects", id);
+      const all = await getDocs(collection(db, "subjects"));
+      const docData = all.docs.find(d => d.id===id).data();
+      await updateDoc(ref, {
+        balance: docData.balance - amt,
+        history: arrayUnion(`-${amt} used`)
+      });
+      loadSubjects();
+    }
+
+    // ✅ Alerts
+    function checkAlerts(teacher, balance, expiry) {
+      const today = new Date();
+      if (balance !== null && balance < 10) {
+        alert(`⚠️ ${teacher}: Low balance (${balance} EGP)`);
+      }
+      if (expiry) {
+        const expDate = new Date(expiry);
+        const diffDays = Math.ceil((expDate - today) / (1000 * 60 * 60 * 24));
+        if (diffDays <= 3) {
+          alert(`⚠️ ${teacher}: Expiry in ${diffDays} days`);
+        }
+      }
+    }
+
+    document.getElementById("addSubjectBtn").onclick = addSubject;
+
+    loadSubjects();
+  </script>
+</body>
+</html>
